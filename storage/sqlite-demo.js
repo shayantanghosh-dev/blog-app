@@ -16,6 +16,12 @@ function openDemo(filename) {
     CREATE TABLE IF NOT EXISTS sessions(sid TEXT PRIMARY KEY, data TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);
   `);
+  const sampleUserId="000000000000000000000001";
+  db.prepare("INSERT OR IGNORE INTO users VALUES(?,?,?,?,?)").run(sampleUserId,"sample_editor","!","DevBlog Editorial",null);
+  const seed=db.prepare("INSERT OR IGNORE INTO posts VALUES(?,?,?,?,?,?)");
+  const date="2026-01-01T09:00:00.000Z";
+  seed.run("000000000000000000000002","A small guide to better code reviews","Start with intent: what changed, why it matters, and how you tested it. Keep feedback specific, kind, and actionable.",sampleUserId,date,date);
+  seed.run("000000000000000000000003","Building a useful developer journal","Write down the problem, the approach you tried, and what you learned. Small notes become a searchable record of your progress.",sampleUserId,date,date);
   const getUser = (key) => db.prepare("SELECT * FROM users WHERE _id = ?").get(String(key)) || null;
   const findUser = (username) => db.prepare("SELECT * FROM users WHERE username = ?").get(username) || null;
   const safeUser = user => user && ({_id:user._id, username:user.username, displayName:user.displayName, profilePic:user.profilePic});
@@ -39,7 +45,14 @@ function openDemo(filename) {
     healthy:()=>db.prepare("SELECT 1 AS ok").get().ok===1,
     connect:async()=>{},
     sessionStore:new SQLiteSessionStore(),
-    getUser,findUser,
+    getUser,findUser,sampleUserId,
+    listDemoFeed(owner) {
+      return db.prepare("SELECT * FROM posts WHERE user IN (?,?) ORDER BY createdAt DESC").all(String(owner),sampleUserId).map(row=>{
+        const post=postRow(row,true);
+        post.likes=post.likes.filter(value=>value===String(owner));
+        return post;
+      });
+    },
     createUser(fields) {
       if (db.prepare("SELECT count(*) AS count FROM users").get().count>=100) { const e=new Error("Demo capacity reached"); e.status=503; throw e; }
       const key=id();
@@ -60,7 +73,7 @@ function openDemo(filename) {
     },
     getPost(key){return postRow(db.prepare("SELECT * FROM posts WHERE _id=?").get(String(key)),false);},
     createPost(fields){
-      if (db.prepare("SELECT count(*) AS count FROM posts").get().count>=500) {const e=new Error("Demo capacity reached");e.status=503;throw e;}
+      if (db.prepare("SELECT count(*) AS count FROM posts WHERE user=?").get(String(fields.user)).count>=10 || db.prepare("SELECT count(*) AS count FROM posts").get().count>=500) {const e=new Error("Demo capacity reached");e.status=503;throw e;}
       const key=id(),now=new Date().toISOString();
       db.prepare("INSERT INTO posts VALUES (?,?,?,?,?,?)").run(key,fields.title,fields.content,String(fields.user),now,now);
       return this.getPost(key);

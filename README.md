@@ -20,8 +20,8 @@ The original MongoDB deployment is no longer serving the app. The normal durable
 
 `npm test` exercises the EJS views for signed-in and signed-out users, missing authors, profile controls, escaping, optional avatar uploads and remaining form templates. Node syntax checking is available with `node --check app.js`.
 
-## Private hosted portfolio demonstration
+## Live portfolio demonstration
 
-The separate `BLOG_STORAGE=sqlite-demo` mode runs the actual registration, login, posts, likes, profile and authorization features using an isolated SQLite database. It is intentionally private: open the hosted URL, enter HTTP Basic username `owner` and the unique `DEMO_ACCESS_PASSWORD` from the hosting dashboard. Then register a disposable app account. Avatar uploads are disabled, and the demo limits account and post counts. All accounts, posts, likes and sessions may be reset on instance restarts or deployments. **Never add real personal or confidential information.**
+[Open DevBlog](https://devblog-z04s.onrender.com). Sign in, create a disposable account, or explore a sample workspace without credentials. Hosted SQLite demo mode provides real posts, editing, likes, and profile management. The feed contains synthetic editorial posts and the current account's own posts; other guest data is not accessible. Avatar uploads are disabled in this mode. Free-host data may reset; never enter sensitive data.
 
-To deploy the demo on Render, select a Docker web service with the root Dockerfile. Set `BLOG_STORAGE=sqlite-demo`, `DEMO_ACCESS_PASSWORD` (at least 24 random characters), and `SESSION_SECRET` (at least 32 random characters); use `/healthz` as the health check. `RENDER_EXTERNAL_URL` supplies the exact HTTPS origin. No MongoDB or Cloudinary account is required for this mode. The normal MongoDB storage mode remains the default.
+Deploy with the root Dockerfile, `BLOG_STORAGE=sqlite-demo`, a random `SESSION_SECRET` (32+ characters), and health check `/healthz`. The HTTPS origin is supplied by Render. No shared HTTP Basic Auth password is required. Normal MongoDB mode remains the default. Guest creation and writes are bounded; this is not production infrastructure.

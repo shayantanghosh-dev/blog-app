@@ -8,9 +8,7 @@ const app = express();
 const port = process.env.PORT || 3000;
 const production = process.env.NODE_ENV === "production";
 const hostedDemo = process.env.BLOG_STORAGE === "sqlite-demo";
-const {createHash, timingSafeEqual} = require("node:crypto");
-const demoPassword = process.env.DEMO_ACCESS_PASSWORD;
-if (hostedDemo && (!demoPassword || demoPassword.length < 24)) throw new Error("A random DEMO_ACCESS_PASSWORD of 24+ characters is required");
+const {randomBytes} = require("node:crypto");
 app.locals.hostedDemo = hostedDemo;
 if ((!hostedDemo && !process.env.MONGO_URL) || !process.env.SESSION_SECRET ||
     (production && process.env.SESSION_SECRET.length < 32)) {
@@ -91,20 +89,19 @@ const validId = value => typeof value === "string" && /^[a-fA-F0-9]{24}$/.test(v
 //Middleware
 app.get("/healthz", (_req, res) => res.status(store.healthy() ? 200 : 503)
   .json({status: store.healthy() ? "ok" : "unavailable"}));
-// Protect the disposable workspace, including all assets and routes, except health.
-if (hostedDemo) {
-  const digest = value => createHash("sha256").update(value).digest();
-  const expected = digest("owner:" + demoPassword);
-  app.use((req,res,next) => {
-    res.set("Cache-Control","no-store");
-    const authorization=req.get("authorization") || "";
-    const raw=authorization.startsWith("Basic ") ? Buffer.from(authorization.slice(6),"base64").toString("utf8") : "";
-    if (!timingSafeEqual(digest(raw),expected)) {
-      res.set("WWW-Authenticate",'Basic realm="DevBlog demo", charset="UTF-8"');
-      return res.status(401).send("Private disposable demonstration");
-    }
-    next();
-  });
+// No shared Basic Auth credential: each visitor has a separate session and feed.
+if (hostedDemo) app.use((_req,res,next)=>{res.set("Cache-Control","no-store");next();});
+const attempts = new Map();
+function authLimit(req,res,next) {
+  if(!hostedDemo) return next();
+  const now=Date.now();
+  for(const [key,item] of attempts) if(item.until<=now) attempts.delete(key);
+  const key=req.ip;
+  if(!attempts.has(key) && attempts.size>=1000) return res.status(429).send("Please try again later.");
+  const item=attempts.get(key)||{count:0,until:now+600000};
+  item.count++;attempts.set(key,item);
+  if(item.count>15) return res.status(429).send("Too many attempts. Try again in 10 minutes.");
+  next();
 }
 // Browser form requests must originate from this site, including avatar uploads.
 app.use((req, res, next) => {
@@ -157,7 +154,8 @@ app.set("view engine", "ejs");
 
 //Home route - show all posts
 app.get("/", async (req, res) => {
-  const posts = await store.listPosts();
+  if (hostedDemo && !res.locals.currentUser) return res.redirect("/login");
+  const posts = hostedDemo ? store.listDemoFeed(req.session.userId) : await store.listPosts();
   res.render("index", { posts });
 });
 
@@ -230,10 +228,10 @@ app.get("/register", (req, res) => {
 });
 
 // Handle registration
-app.post("/register", async (req, res) => {
+app.post("/register", authLimit, async (req, res) => {
   const { username, password } = req.body;
 
-  if (!cleanUsername(username) || !validPassword(password)) return res.status(400).send("Username: 3–32 letters, digits, underscores or hyphens; password: at least 8 characters, maximum 72 bytes.");
+  if (!cleanUsername(username) || !validPassword(password)) return res.status(400).render("register",{error:"Username: 3–32 letters, digits, underscores or hyphens; password: 8–72 bytes."});
   const hashedPassword = await bcrypt.hash(password, 12);
 
   try {
@@ -245,7 +243,7 @@ app.post("/register", async (req, res) => {
 
     return startSession(req, res, newUser._id);
   } catch (err) {
-    if (err.code === 11000) return res.status(409).send("Username already exists");
+    if (err.code === 11000) return res.status(409).render("register",{error:"This username is unavailable. Choose another."});
     throw err;
   }
 });
@@ -268,23 +266,31 @@ function startSession(req, res, userId) {
   }));
 }
 
-app.post("/login", async (req, res) => {
+app.post("/login", authLimit, async (req, res) => {
   const { username, password } = req.body;
 
-  if (typeof username !== "string" || typeof password !== "string") return res.status(400).send("Invalid credentials");
+  if (!cleanUsername(username) || !validPassword(password)) return res.status(401).render("login",{error:"Invalid credentials"});
   const user = await store.findUser(username);
 
-  if (!user) {
-    return res.status(401).send("Invalid credentials");
+  if (!user || (hostedDemo && user._id===store.sampleUserId)) {
+    return res.status(401).render("login",{error:"Invalid credentials"});
   }
 
   const isMatch = await bcrypt.compare(password, user.password);
 
   if (!isMatch) {
-    return res.status(401).send("Invalid credentials");
+    return res.status(401).render("login",{error:"Invalid credentials"});
   }
 
   return startSession(req, res, user._id);
+});
+
+// A fresh synthetic guest cannot see or modify another account's posts.
+app.post("/demo", authLimit, async (req,res) => {
+  if(!hostedDemo) return res.sendStatus(404);
+  const username="guest_"+randomBytes(8).toString("hex");
+  const user=await store.createUser({username, password:await bcrypt.hash(randomBytes(24).toString("hex"),12), displayName:"Guest writer"});
+  return startSession(req,res,user._id);
 });
 
 //Log-out
@@ -310,6 +316,7 @@ app.post("/like/:postId", isLoggedIn, async (req, res) => {
   if (!post) return res.status(404).send("Post not found");
 
   const userId = req.session.userId;
+  if(hostedDemo && String(post.user)!==userId && String(post.user)!==store.sampleUserId) return res.status(403).send("Not authorized");
 
   await store.toggleLike(req.params.postId, userId);
 
@@ -363,7 +370,7 @@ app.post("/update-avatar", isLoggedIn, (req,res,next) => avatarEnabled ? next() 
 // Other user's profile
 app.get("/profile/:username", isLoggedIn, async (req, res) => {
   const user = await store.findUser(req.params.username);
-  if (!user) return res.status(404).send("User not found");
+  if (!user || (hostedDemo && String(user._id)!==req.session.userId && String(user._id)!==store.sampleUserId)) return res.status(404).send("User not found");
   const posts = await store.listPosts(user._id);
   res.render("profile", { user, posts });
 });

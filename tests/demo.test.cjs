@@ -16,8 +16,7 @@ async function openPort() {
 test("disposable hosted demo: authentication, ownership, posts, likes and profile", async t=>{
   const dir=mkdtempSync(join(tmpdir(),"devblog-test-"));
   const port=await openPort(), origin="http://127.0.0.1:"+port;
-  const password=randomBytes(25).toString("hex");
-  const child=spawn(process.execPath,["app.js"],{cwd:process.cwd(),env:{...process.env,NODE_ENV:"test",PORT:String(port),BLOG_STORAGE:"sqlite-demo",DEMO_ACCESS_PASSWORD:password,DEMO_DB_PATH:join(dir,"blog.db"),SESSION_SECRET:randomBytes(32).toString("hex"),APP_ORIGIN:origin},stdio:"ignore"});
+  const child=spawn(process.execPath,["app.js"],{cwd:process.cwd(),env:{...process.env,NODE_ENV:"test",PORT:String(port),BLOG_STORAGE:"sqlite-demo",DEMO_DB_PATH:join(dir,"blog.db"),SESSION_SECRET:randomBytes(32).toString("hex"),APP_ORIGIN:origin},stdio:"ignore"});
   t.after(async()=>{child.kill();if(child.exitCode===null)await new Promise(resolve=>child.once("exit",resolve));rmSync(dir,{recursive:true,force:true});});
   let ready=false;
   for(let i=0;i<80;i++){
@@ -25,12 +24,12 @@ test("disposable hosted demo: authentication, ownership, posts, likes and profil
     await new Promise(r=>setTimeout(r,100));
   }
   assert.equal(ready,true);
-  assert.equal((await fetch(origin+"/",{redirect:"manual"})).status,401);
-  const auth="Basic "+Buffer.from("owner:"+password).toString("base64");
+  const entry=await fetch(origin+"/",{redirect:"manual"});
+  assert.equal(entry.status,302); assert.equal(entry.headers.get("location"),"/login"); assert.equal(entry.headers.get("www-authenticate"),null);
   function browser(){
     let cookie="";
     return async(path,body,requestOrigin=origin)=>{
-      const headers={Authorization:auth};
+      const headers={};
       if(cookie) headers.Cookie=cookie;
       if(body){headers.Origin=requestOrigin;headers["Content-Type"]="application/x-www-form-urlencoded";}
       const res=await fetch(origin+path,{method:body?"POST":"GET",body:body?new URLSearchParams(body):undefined,headers,redirect:"manual"});
@@ -55,6 +54,14 @@ test("disposable hosted demo: authentication, ownership, posts, likes and profil
   assert.equal((await b("/register",{username:"bob",password:"Test1234!"})).status,302);
   assert.equal((await b("/edit/"+id,{title:"Not mine",content:"Denied"})).status,403);
   assert.equal((await b("/delete/"+id,{})).status,403);
+  assert.equal((await b("/like/"+id,{})).status,403);
+  assert.equal((await b("/profile/alice")).status,404);
+  assert.doesNotMatch(await(await b("/")).text(),/Edited title/);
+  assert.match(await(await b("/")).text(),/better code reviews/);
+  const guest=browser();
+  assert.equal((await guest("/demo",{})).status,302);
+  assert.match(await(await guest("/")).text(),/developer journal/);
+  assert.doesNotMatch(await(await guest("/")).text(),/Edited title/);
   assert.equal((await a("/update-profile",{username:"alice",displayName:"Alice Demo"})).status,302);
   assert.match(await(await a("/profile")).text(),/Alice Demo/);
   assert.equal((await a("/posts",{title:"Bad",content:"Origin"},"https://foreign.example")).status,403);

@@ -6,6 +6,7 @@
     const counter = document.getElementById("charCount");
 
     if (textarea && counter) {
+        counter.textContent = textarea.value.length + " characters";
         textarea.addEventListener("input", () => {
             counter.textContent = textarea.value.length + " characters";
         });

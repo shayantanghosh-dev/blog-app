@@ -7,7 +7,12 @@ const { CloudinaryStorage } = require("multer-storage-cloudinary");
 const app = express();
 const port = process.env.PORT || 3000;
 const production = process.env.NODE_ENV === "production";
-if (!process.env.MONGO_URL || !process.env.SESSION_SECRET ||
+const hostedDemo = process.env.BLOG_STORAGE === "sqlite-demo";
+const {createHash, timingSafeEqual} = require("node:crypto");
+const demoPassword = process.env.DEMO_ACCESS_PASSWORD;
+if (hostedDemo && (!demoPassword || demoPassword.length < 24)) throw new Error("A random DEMO_ACCESS_PASSWORD of 24+ characters is required");
+app.locals.hostedDemo = hostedDemo;
+if ((!hostedDemo && !process.env.MONGO_URL) || !process.env.SESSION_SECRET ||
     (production && process.env.SESSION_SECRET.length < 32)) {
   throw new Error("Set MONGO_URL and SESSION_SECRET (at least 32 characters in production).");
 }
@@ -17,7 +22,7 @@ if (production && !appOrigin.startsWith("https://")) {
 }
 if (production) app.set("trust proxy", 1);
 app.disable("x-powered-by");
-const avatarEnabled = Boolean(process.env.CLOUD_NAME && process.env.CLOUD_API_KEY && process.env.CLOUD_API_SECRET);
+const avatarEnabled = !hostedDemo && Boolean(process.env.CLOUD_NAME && process.env.CLOUD_API_KEY && process.env.CLOUD_API_SECRET);
 app.locals.avatarEnabled = avatarEnabled;
 const cleanUsername = value => typeof value === "string" && /^[a-zA-Z0-9_-]{3,32}$/.test(value);
 const validPassword = value => typeof value === "string" && value.length >= 8 && Buffer.byteLength(value) <= 72;
@@ -41,56 +46,66 @@ const upload = multer({storage, limits: {fileSize: 4 * 1024 * 1024, files: 1},
   fileFilter: (_req, file, cb) => cb(null, ["image/jpeg","image/png"].includes(file.mimetype))});
 
 //Database
-const mongoose = require("mongoose");
+const mongoose = hostedDemo ? null : require("mongoose");
 
 
 //post schema
-const postSchema = new mongoose.Schema({
-  title: {type: String, required: true, maxlength: 160},
-  content: {type: String, required: true, maxlength: 10000},
-  user: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: "User"
-  },
-  likes: [
-    {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User"
-    }
-  ]
-}, { timestamps: true });
-const Post = mongoose.model("Post", postSchema);
-
-//user schema
 const bcrypt = require("bcrypt");
-
-const userSchema = new mongoose.Schema({
-  username: {
-    type: String,
-    required: true,
-    unique: true
-  },
-
-  password: {
-    type: String,
-    required: true
-  },
-
-  displayName: {
-    type: String,
-    default: ""
-  },
-
-  profilePic: {
-    type: String,
-    default: "/default-avatar.png"
-  }
-});
-const User = mongoose.model("User", userSchema);
+const session = require("express-session");
+let store;
+if (hostedDemo) {
+  store = require("./storage/sqlite-demo").openDemo(process.env.DEMO_DB_PATH || "/tmp/devblog-demo.sqlite3");
+} else {
+  const MongoStore = require("connect-mongo").default;
+  const Post = mongoose.model("Post", new mongoose.Schema({
+    title: {type:String, required:true,maxlength:160},
+    content: {type:String, required:true,maxlength:10000},
+    user: {type:mongoose.Schema.Types.ObjectId,ref:"User"},
+    likes: [{type:mongoose.Schema.Types.ObjectId,ref:"User"}]
+  }, {timestamps:true}));
+  const User = mongoose.model("User", new mongoose.Schema({
+    username: {type:String,required:true,unique:true}, password:{type:String,required:true},
+    displayName:{type:String,default:""}, profilePic:{type:String,default:"/default-avatar.png"}
+  }));
+  store = {
+    healthy: () => mongoose.connection.readyState===1,
+    connect: () => mongoose.connect(process.env.MONGO_URL,{serverSelectionTimeoutMS:15000}),
+    sessionStore: MongoStore.create({mongoUrl:process.env.MONGO_URL}),
+    getUser: key => User.findById(key),
+    findUser: username => User.findOne({username}),
+    createUser: fields => User.create(fields),
+    updateUser: (key,fields) => User.findByIdAndUpdate(key,fields,{runValidators:true}),
+    listPosts: owner => owner ? Post.find({user:owner}).sort({createdAt:-1}) : Post.find().populate("user","username displayName profilePic").sort({createdAt:-1}),
+    getPost: key => Post.findById(key),
+    createPost: fields => Post.create(fields),
+    updatePost: (key,fields) => Post.findByIdAndUpdate(key,fields,{runValidators:true}),
+    deletePost: key => Post.findByIdAndDelete(key),
+    toggleLike: (key,user) => {
+      const uid=new mongoose.Types.ObjectId(user);
+      return Post.updateOne({_id:key},[{$set:{likes:{$cond:[{$in:[uid,{$ifNull:["$likes",[]]}]},{$filter:{input:"$likes",cond:{$ne:["$$this",uid]}}},{$concatArrays:[{$ifNull:["$likes",[]]},[uid]]}]}}}],{updatePipeline:true});
+    }
+  };
+}
+const validId = value => typeof value === "string" && /^[a-fA-F0-9]{24}$/.test(value);
 
 //Middleware
-app.get("/healthz", (_req, res) => res.status(mongoose.connection.readyState === 1 ? 200 : 503)
-  .json({status: mongoose.connection.readyState === 1 ? "ok" : "unavailable"}));
+app.get("/healthz", (_req, res) => res.status(store.healthy() ? 200 : 503)
+  .json({status: store.healthy() ? "ok" : "unavailable"}));
+// Protect the disposable workspace, including all assets and routes, except health.
+if (hostedDemo) {
+  const digest = value => createHash("sha256").update(value).digest();
+  const expected = digest("owner:" + demoPassword);
+  app.use((req,res,next) => {
+    res.set("Cache-Control","no-store");
+    const authorization=req.get("authorization") || "";
+    const raw=authorization.startsWith("Basic ") ? Buffer.from(authorization.slice(6),"base64").toString("utf8") : "";
+    if (!timingSafeEqual(digest(raw),expected)) {
+      res.set("WWW-Authenticate",'Basic realm="DevBlog demo", charset="UTF-8"');
+      return res.status(401).send("Private disposable demonstration");
+    }
+    next();
+  });
+}
 // Browser form requests must originate from this site, including avatar uploads.
 app.use((req, res, next) => {
   if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
@@ -103,16 +118,11 @@ app.use((req, res, next) => {
 app.use(express.urlencoded({extended: false, limit: "64kb"}));
 app.use(express.static("public"));
 
-const session = require("express-session");
-const MongoStore = require("connect-mongo").default;
-
 app.use(session({
   secret: process.env.SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
-  store: MongoStore.create({
-    mongoUrl: process.env.MONGO_URL
-  }),
+  store: store.sessionStore,
   cookie: { maxAge: 1000 * 60 * 60 * 24, httpOnly: true, sameSite: "lax", secure: production }
 }));
 
@@ -120,7 +130,7 @@ app.use(session({
 app.use(async (req, res, next) => {
   if (req.session.userId) {
     try {
-      const user = await User.findById(req.session.userId);
+      const user = await store.getUser(req.session.userId);
       res.locals.currentUser = user;  // now available in EJS
     } catch (err) {
       console.log(err);
@@ -147,7 +157,7 @@ app.set("view engine", "ejs");
 
 //Home route - show all posts
 app.get("/", async (req, res) => {
-  const posts = await Post.find().populate("user").sort({ createdAt: -1 });
+  const posts = await store.listPosts();
   res.render("index", { posts });
 });
 
@@ -161,7 +171,7 @@ app.post("/posts", isLoggedIn, async (req, res) => {
   const { title, content } = req.body;
   if (!cleanText(title, 160) || !cleanText(content, 10000)) return res.status(400).send("Invalid post title or content");
 
-  await Post.create({
+  await store.createPost({
     title,
     content,
     user: req.session.userId
@@ -172,10 +182,10 @@ app.post("/posts", isLoggedIn, async (req, res) => {
 
 // Show edit form
 app.get("/edit/:id", isLoggedIn, async (req, res) => {
-  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).send("Post not found");
-  const post = await Post.findById(req.params.id);
+  if (!validId(req.params.id)) return res.status(404).send("Post not found");
+  const post = await store.getPost(req.params.id);
   if (!post) return res.status(404).send("Post not found");
-  if (!post.user?.equals(req.session.userId)) {
+  if (String(post.user) !== req.session.userId) {
     return res.status(403).send("Not authorized");
   }
 
@@ -184,15 +194,15 @@ app.get("/edit/:id", isLoggedIn, async (req, res) => {
 
 // Update post
 app.post("/edit/:id", isLoggedIn, async (req, res) => {
-  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).send("Post not found");
-  const post = await Post.findById(req.params.id);
+  if (!validId(req.params.id)) return res.status(404).send("Post not found");
+  const post = await store.getPost(req.params.id);
   if (!post) return res.status(404).send("Post not found");
-  if (!post.user?.equals(req.session.userId)) {
+  if (String(post.user) !== req.session.userId) {
     return res.status(403).send("Not authorized");
   }
 
   if (!cleanText(req.body.title, 160) || !cleanText(req.body.content, 10000)) return res.status(400).send("Invalid post title or content");
-  await Post.findByIdAndUpdate(req.params.id, {
+  await store.updatePost(req.params.id, {
     title: req.body.title,
     content: req.body.content
   });
@@ -202,14 +212,14 @@ app.post("/edit/:id", isLoggedIn, async (req, res) => {
 
 // Delete post
 app.post("/delete/:id", isLoggedIn, async (req, res) => {
-  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).send("Post not found");
-  const post = await Post.findById(req.params.id);
+  if (!validId(req.params.id)) return res.status(404).send("Post not found");
+  const post = await store.getPost(req.params.id);
   if (!post) return res.status(404).send("Post not found");
-  if (!post.user?.equals(req.session.userId)) {
+  if (String(post.user) !== req.session.userId) {
     return res.status(403).send("Not authorized");
   }
 
-  await Post.findByIdAndDelete(req.params.id);
+  await store.deletePost(req.params.id);
 
   res.redirect("/");
 });
@@ -227,10 +237,10 @@ app.post("/register", async (req, res) => {
   const hashedPassword = await bcrypt.hash(password, 12);
 
   try {
-    const newUser = await User.create({
+    const newUser = await store.createUser({
   username,
   password: hashedPassword,
-  displayName: username   // 👈 ADD THIS
+  displayName: username
 });
 
     return startSession(req, res, newUser._id);
@@ -262,7 +272,7 @@ app.post("/login", async (req, res) => {
   const { username, password } = req.body;
 
   if (typeof username !== "string" || typeof password !== "string") return res.status(400).send("Invalid credentials");
-  const user = await User.findOne({ username });
+  const user = await store.findUser(username);
 
   if (!user) {
     return res.status(401).send("Invalid credentials");
@@ -288,28 +298,20 @@ app.post("/logout", (req, res, next) => {
 
 // My own profile
 app.get("/profile", isLoggedIn, async (req, res) => {
-  const user = await User.findById(req.session.userId);
-  const posts = await Post.find({ user: user._id }).sort({ createdAt: -1 });
+  const user = await store.getUser(req.session.userId);
+  const posts = await store.listPosts(user._id);
   res.render("profile", { user, posts });
 });
 
 //toggle route
 app.post("/like/:postId", isLoggedIn, async (req, res) => {
-  if (!mongoose.isValidObjectId(req.params.postId)) return res.status(404).send("Post not found");
-  const post = await Post.findById(req.params.postId);
+  if (!validId(req.params.postId)) return res.status(404).send("Post not found");
+  const post = await store.getPost(req.params.postId);
   if (!post) return res.status(404).send("Post not found");
 
   const userId = req.session.userId;
 
-  const alreadyLiked = post.likes.includes(userId);
-
-  if (alreadyLiked) {
-    post.likes.pull(userId); // unlike
-  } else {
-    post.likes.push(userId); // like
-  }
-
-  await post.save();
+  await store.toggleLike(req.params.postId, userId);
 
   res.redirect("/");
 });
@@ -331,13 +333,13 @@ app.post("/update-profile", isLoggedIn, async (req, res) => {
   const { displayName, username } = req.body;
   if (!cleanUsername(username) || !cleanText(displayName, 80)) return res.status(400).send("Invalid display name or username");
 
-  const existingUser = await User.findOne({ username });
+  const existingUser = await store.findUser(username);
 
   if (existingUser && existingUser._id.toString() !== req.session.userId) {
     return res.status(409).send("Username already taken");
   }
 
-  await User.findByIdAndUpdate(req.session.userId, {
+  await store.updateUser(req.session.userId, {
     displayName,
     username
   });
@@ -350,7 +352,7 @@ app.post("/update-avatar", isLoggedIn, (req,res,next) => avatarEnabled ? next() 
 
   if (!req.file) return res.redirect("/profile");
 
-  await User.findByIdAndUpdate(req.session.userId, {
+  await store.updateUser(req.session.userId, {
     profilePic: req.file.path
   });
 
@@ -360,20 +362,21 @@ app.post("/update-avatar", isLoggedIn, (req,res,next) => avatarEnabled ? next() 
 
 // Other user's profile
 app.get("/profile/:username", isLoggedIn, async (req, res) => {
-  const user = await User.findOne({ username: req.params.username });
+  const user = await store.findUser(req.params.username);
   if (!user) return res.status(404).send("User not found");
-  const posts = await Post.find({ user: user._id }).sort({ createdAt: -1 });
+  const posts = await store.listPosts(user._id);
   res.render("profile", { user, posts });
 });
 
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
+  if (err.status === 503) return res.status(503).send("Demo capacity reached");
   if (err instanceof multer.MulterError) return res.status(400).send("Invalid upload or file too large");
   if (err.code === 11000) return res.status(409).send("Username already taken");
   console.error("Request failed:", err.name);
   res.status(500).send("Something went wrong. Please try again.");
 });
 
-mongoose.connect(process.env.MONGO_URL, {serverSelectionTimeoutMS: 15000})
+store.connect()
   .then(() => app.listen(port, "0.0.0.0", () => console.log(`Server running on port ${port}`)))
-  .catch(() => { console.error("Could not connect to MongoDB"); process.exit(1); });
+  .catch(() => { console.error("Could not initialize database"); process.exit(1); });

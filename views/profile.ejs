@@ -21,9 +21,9 @@
             <% } else { %>
                 <a href="/new" class="btn">+ New Post</a>
                 <a href="/profile" class="profile-link">
-                    <img src="<%= currentUser.profilePic || '/default-avatar.png' %>" alt="Profile" class="profile-icon">
+                    <% if (currentUser.profilePic && currentUser.profilePic !== "/default-avatar.png") { %><img src="<%= currentUser.profilePic %>" alt="Profile" class="profile-icon"><% } else { %><span class="profile-icon avatar-placeholder"><%= currentUser.username.slice(0,1).toUpperCase() %></span><% } %>
                 </a>
-                <a href="/logout" class="btn secondary small">Logout</a>
+                <form method="POST" action="/logout"><button class="btn secondary small" type="submit">Logout</button></form>
             <% } %>
         </div>
 
@@ -36,19 +36,21 @@
 
             <!-- PROFILE PIC CENTER -->
             <div class="profile-pic-center">
-                <img src="<%= user.profilePic || '/default-avatar.png' %>" class="big-avatar">
+                <% if (user.profilePic && user.profilePic !== "/default-avatar.png") { %><img src="<%= user.profilePic %>" class="big-avatar" alt="Profile"><% } else { %><span class="big-avatar avatar-placeholder"><%= user.username.slice(0,1).toUpperCase() %></span><% } %>
 
                 <% if (currentUser && currentUser._id.toString() === user._id.toString()) { %>
+                    <% if (avatarEnabled) { %>
                     <!-- CHANGE AVATAR -->
                     <form action="/update-avatar" method="POST" enctype="multipart/form-data">
-                        <input type="file" name="avatar" required>
+                        <input type="file" name="avatar" accept="image/png,image/jpeg" required>
                         <button class="btn small">Change Profile Picture</button>
                     </form>
+                    <% } %>
                 <% } %>
             </div>
 
             <!-- NAME + USERNAME -->
-            <div class="profile-info">
+            <div class="profile-info" id="profile-settings">
                 <h2><%= user.displayName || "No display name" %></h2>
                 <p>@<%= user.username %></p>
 
@@ -66,7 +68,7 @@
         </section>
 
         <!-- ===== POSTS ===== -->
-        <h3>Your Posts</h3>
+        <h3 id="posts"><%= currentUser && currentUser._id.toString() === user._id.toString() ? "Your Posts" : "Posts" %></h3>
 
         <% if (posts.length === 0) { %>
             <p class="empty">No posts yet</p>
@@ -76,6 +78,10 @@
             <div class="card">
                 <h2><%= post.title %></h2>
                 <p><%= post.content %></p>
+                <% if (currentUser && currentUser._id.toString() === user._id.toString()) { %>
+                    <a href="/edit/<%= post._id %>" class="action-btn edit">Edit</a>
+                    <form action="/delete/<%= post._id %>" method="POST" style="display:inline"><button class="action-btn delete" type="submit">Delete</button></form>
+                <% } %>
             </div>
         <% }) %>
 

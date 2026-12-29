@@ -1,37 +1,21 @@
-# DevBlog - Mini Social Blogging App
+# DevBlog — Mini Social Blogging App
 
-[![Live Demo](https://img.shields.io/badge/Live-Demo-blue)](https://blog-app-yx85.onrender.com)
+DevBlog is a full-stack Express/EJS social blogging app with registration, login, personal profiles, posts, editing, deletion and likes. Accounts, posts and sessions are stored in MongoDB; Cloudinary avatar uploads are optional.
 
-## Table of Contents
-- [About](#about)
-- [Features](#features)
-- [Tech Stack](#tech-stack)
+## Run locally
 
----
+1. Use Node.js 24 and a dedicated MongoDB database.
+2. Run `npm ci`.
+3. Copy `.env.example` to `.env`. Set `MONGO_URL` and a random `SESSION_SECRET`. Set `APP_ORIGIN` to the exact browser origin (default: `http://localhost:3000`).
+4. Optionally set all three Cloudinary variables to enable avatar uploads.
+5. Run `npm test` and `npm start`.
 
-## About
-DevBlog is a full-stack blogging platform where users can register, create posts, like/unlike posts, and interact with posts from other users — similar to a mini version of Facebook or Instagram.  
-The app includes a dark mode, responsive design, and real-time display of all users' posts.
+## Render deployment
 
-Live Demo: [https://blog-app-yx85.onrender.com](https://blog-app-yx85.onrender.com)
+Create a Node web service using this repository: build command `npm ci`, start command `npm start`, health check `/healthz`. Configure `NODE_ENV=production`, `MONGO_URL`, a unique random `SESSION_SECRET` of at least 32 characters, and the exact HTTPS `APP_ORIGIN` (or Render's automatically supplied `RENDER_EXTERNAL_URL`). Keep these secrets in the hosting dashboard, not GitHub. Use an isolated MongoDB database with least-privilege credentials. Avatar uploads are disabled until Cloudinary credentials are configured.
 
----
+The previous Render deployment is no longer serving the app. A new public deployment requires a working MongoDB connection; do not point this app at an unrelated database. Before opening public registration, implement and verify production-grade rate limiting, moderation, backup/recovery and monitoring; review dependencies and test real email/avatar infrastructure separately if used.
 
-## Features
-- User authentication (register/login/logout)
-- Create, edit, and delete your own posts
-- Like/unlike posts
-- View posts from all users
-- Dark mode toggle
-- Fully responsive UI
+## Verification
 
----
-
-## Tech Stack
-- **Backend:** Node.js, Express
-- **Database:** MongoDB (Atlas)
-- **Frontend:** EJS templating, HTML, CSS
-- **Authentication:** Express-session & bcrypt
-- **Deployment:** Render
-
----
+`npm test` exercises the EJS views for signed-in and signed-out users, missing authors, profile controls, escaping, optional avatar uploads and remaining form templates. Node syntax checking is available with `node --check app.js`.

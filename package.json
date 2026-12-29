@@ -6,9 +6,16 @@
   "type": "commonjs",
   "scripts": {
     "start": "node app.js",
-    "dev": "nodemon app.js"
+    "dev": "nodemon app.js",
+    "test": "node --test tests/*.test.cjs"
   },
-  "keywords": ["blog", "fullstack", "nodejs", "express", "ejs"],
+  "keywords": [
+    "blog",
+    "fullstack",
+    "nodejs",
+    "express",
+    "ejs"
+  ],
   "author": "",
   "license": "ISC",
   "dependencies": {

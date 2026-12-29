@@ -22,14 +22,11 @@
             <% } else { %>
                 <a class="btn" href="/new">+ New Post</a>
 
-                <a class="btn secondary" href="/logout">Logout</a>
+                <form method="POST" action="/logout"><button class="btn secondary" type="submit">Logout</button></form>
         
                 <!-- Profile Icon → goes to profile page -->
                 <a href="/profile" class="profile-link">
-                    <img 
-                        src="<%= currentUser.profilePic || '/default-avatar.png' %>" 
-                        alt="Profile" 
-                        class="profile-icon">
+                    <% if (currentUser.profilePic && currentUser.profilePic !== "/default-avatar.png") { %><img src="<%= currentUser.profilePic %>" alt="Profile" class="profile-icon"><% } else { %><span class="profile-icon avatar-placeholder"><%= currentUser.username.slice(0,1).toUpperCase() %></span><% } %>
                 </a>
 
                 

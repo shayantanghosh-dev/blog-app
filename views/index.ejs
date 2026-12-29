@@ -1,6 +1,5 @@
 <%- include("partials/header", { title: "DevBlog Feed" }) %>
 
-    <main>
 
         <% if (posts.length===0) { %>
             <p class="empty">No posts yet 🚀</p>
@@ -14,20 +13,20 @@
                         <div class="post-header">
                         
                             <!-- USER PROFILE PIC -->
-                            <img src="<%= post.user.profilePic || '/default-avatar.png' %>" class="post-avatar">
+                            <% if (post.user?.profilePic && post.user.profilePic !== "/default-avatar.png") { %><img src="<%= post.user.profilePic %>" class="post-avatar" alt=""><% } else { %><span class="post-avatar avatar-placeholder"><%= (post.user?.username || "?").slice(0,1).toUpperCase() %></span><% } %>
                         
                             <div>
                         
                                 <!-- DISPLAY NAME -->
                                 <div class="display-name">
-                                    <a href="/profile/<%= post.user.username %>">
-                                        <%= post.user.displayName || post.user.username %>
+                                    <a href="/profile/<%= post.user?.username || 'deleted-user' %>">
+                                        <%= post.user?.displayName || post.user?.username || 'deleted-user' %>
                                     </a>
                                 </div>
                         
                                 <!-- USERNAME -->
                                 <div class="username">
-                                    @<%= post.user.username %>
+                                    @<%= post.user?.username || 'deleted-user' %>
                                 </div>
                         
                                 <!-- TIME -->
@@ -59,7 +58,7 @@
         </button>
     </form>
 
-    <% if (currentUser && post.user._id.toString() === currentUser._id.toString()) { %>
+    <% if (currentUser && post.user && post.user._id.toString() === currentUser._id.toString()) { %>
 
         <!-- ✏️ EDIT -->
         <a href="/edit/<%= post._id %>" class="action-btn edit">
@@ -81,7 +80,6 @@
 
                     <% }) %>
 
-    </main>
 
 
     <%- include("partials/footer") %>

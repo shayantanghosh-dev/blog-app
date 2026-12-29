@@ -510,3 +510,5 @@ button.btn {
 }
 
 
+
+.avatar-placeholder { display:inline-grid; place-items:center; background:#334155; color:white; font-weight:700; text-decoration:none; border-radius:50%; flex-shrink:0; }

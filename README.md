@@ -1,6 +1,6 @@
 <h1 align="center">DevBlog</h1>
 <p align="center"><b>A full-stack developer journal and social blogging workspace</b><br/>Write articles, build a profile, edit posts and react to editorial content.</p>
-<p align="center"><a href="https://devblog-z04s.onrender.com/"><img src="https://img.shields.io/badge/Live_Demo-166534?style=flat-square&logo=render&logoColor=white" alt="Live Demo"/></a> · Node.js · Express · EJS · MongoDB / SQLite</p>
+<p align="center"><a href="https://devblog-z04s.onrender.com/"><img src="https://img.shields.io/badge/Live_Demo-166534?style=flat-square&logo=render&logoColor=white" alt="Live Demo"/></a> · <a href="https://nodejs.org/">Node.js</a> · <a href="https://expressjs.com/">Express</a> · <a href="https://ejs.co/">EJS</a> · <a href="https://www.mongodb.com/docs/">MongoDB</a> / <a href="https://www.sqlite.org/">SQLite</a> · <a href="https://github.com/shayantanghosh-dev/blog-app/actions/workflows/ci.yml"><img src="https://github.com/shayantanghosh-dev/blog-app/actions/workflows/ci.yml/badge.svg" alt="CI"/></a></p>
 
 ![DevBlog live sample article feed](docs/screenshots/feed.jpg)
 
@@ -57,7 +57,8 @@ app.js       Express application, middleware and routes
 views/       Sign-in, registration, feed, profile and post views
 public/      Styles and client scripts
 storage/     SQLite portfolio storage adapter
-tests/       EJS view checks
+tests/       EJS views, isolated integration and rate-limiter tests
+lib/         Bounded request limiter
 Dockerfile   Hosted container
 .env.example Environment template
 ```
@@ -89,13 +90,13 @@ Open `http://localhost:3000`. Set the three optional Cloudinary variables only i
 
 ## Verification
 
-Run `npm test` and `node --check app.js`. The template tests exercise signed-in/out views, missing authors, ownership controls, escaping, avatars and forms. The live portfolio login, sample feed and editor were visually verified on 29 December 2026 after the free service woke.
+Run `npm test` and `node --check app.js`. The integrated suite also covers cross-account attempts, post validation, origin checks, rate-limit responses and security headers. See [operational checks](docs/OPERATIONS.md). The template tests exercise signed-in/out views, missing authors, ownership controls, escaping, avatars and forms. The live portfolio login, sample feed and editor were visually verified on 29 December 2026 after the free service woke.
 
 ## Deployment and limitations
 
 The live Render service uses the root Dockerfile, `BLOG_STORAGE=sqlite-demo`, a unique server-side session secret and `/healthz` readiness. Render supplies the HTTPS origin. Guest creation and writes are bounded; other guests' posts are not exposed.
 
-For durable operation configure MongoDB with least-privilege credentials, `NODE_ENV=production`, `MONGO_URL`, a private session secret and HTTPS `APP_ORIGIN`. Production readiness requires moderation, durable backup/recovery, rate-limiting review, dependency audits and end-to-end testing of the configured database and image provider.
+For durable operation configure MongoDB with least-privilege credentials, `NODE_ENV=production`, `MONGO_URL`, a private session secret and HTTPS `APP_ORIGIN`. Production readiness requires moderation, durable backup/recovery, distributed rate-limiting review, dependency audits and end-to-end testing of the configured database and image provider.
 
 ---
 

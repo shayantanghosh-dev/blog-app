@@ -8,7 +8,8 @@ const app = express();
 const port = process.env.PORT || 3000;
 const production = process.env.NODE_ENV === "production";
 const hostedDemo = process.env.BLOG_STORAGE === "sqlite-demo";
-const {randomBytes} = require("node:crypto");
+const { randomBytes, randomUUID } = require("node:crypto");
+const { createRateLimiter } = require("./lib/rate-limit");
 app.locals.hostedDemo = hostedDemo;
 if ((!hostedDemo && !process.env.MONGO_URL) || !process.env.SESSION_SECRET ||
     (production && process.env.SESSION_SECRET.length < 32)) {
@@ -20,6 +21,16 @@ if (production && !appOrigin.startsWith("https://")) {
 }
 if (production) app.set("trust proxy", 1);
 app.disable("x-powered-by");
+app.use((req, res, next) => {
+  const requestId = randomUUID();
+  const start = process.hrtime.bigint();
+  res.set({"X-Request-Id": requestId, "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "strict-origin-when-cross-origin", "Content-Security-Policy": "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"});
+  if (production) res.set("Strict-Transport-Security", "max-age=31536000");
+  res.on("finish", () => {
+    if (process.env.NODE_ENV !== "test") console.info(JSON.stringify({event:"http_request",requestId,method:req.method,route:typeof req.route?.path === "string" ? req.route.path : "unmatched",status:res.statusCode,durationMs:Number(process.hrtime.bigint()-start)/1e6}));
+  });
+  next();
+});
 const avatarEnabled = !hostedDemo && Boolean(process.env.CLOUD_NAME && process.env.CLOUD_API_KEY && process.env.CLOUD_API_SECRET);
 app.locals.avatarEnabled = avatarEnabled;
 const cleanUsername = value => typeof value === "string" && /^[a-zA-Z0-9_-]{3,32}$/.test(value);
@@ -91,18 +102,8 @@ app.get("/healthz", (_req, res) => res.status(store.healthy() ? 200 : 503)
   .json({status: store.healthy() ? "ok" : "unavailable"}));
 // No shared Basic Auth credential: each visitor has a separate session and feed.
 if (hostedDemo) app.use((_req,res,next)=>{res.set("Cache-Control","no-store");next();});
-const attempts = new Map();
-function authLimit(req,res,next) {
-  if(!hostedDemo) return next();
-  const now=Date.now();
-  for(const [key,item] of attempts) if(item.until<=now) attempts.delete(key);
-  const key=req.ip;
-  if(!attempts.has(key) && attempts.size>=1000) return res.status(429).send("Please try again later.");
-  const item=attempts.get(key)||{count:0,until:now+600000};
-  item.count++;attempts.set(key,item);
-  if(item.count>15) return res.status(429).send("Too many attempts. Try again in 10 minutes.");
-  next();
-}
+const authLimit = createRateLimiter({limit:15, windowMs:600000, maxKeys:1000, keyOf:req=>req.ip});
+const writeLimit = createRateLimiter({limit:60, windowMs:600000, maxKeys:1000, keyOf:req=>String(req.session.userId)});
 // Browser form requests must originate from this site, including avatar uploads.
 app.use((req, res, next) => {
   if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
@@ -165,7 +166,7 @@ app.get("/new", isLoggedIn, (req,res) => {
 });
 
 //Create new post
-app.post("/posts", isLoggedIn, async (req, res) => {
+app.post("/posts", isLoggedIn, writeLimit, async (req, res) => {
   const { title, content } = req.body;
   if (!cleanText(title, 160) || !cleanText(content, 10000)) return res.status(400).send("Invalid post title or content");
 
@@ -191,7 +192,7 @@ app.get("/edit/:id", isLoggedIn, async (req, res) => {
 });
 
 // Update post
-app.post("/edit/:id", isLoggedIn, async (req, res) => {
+app.post("/edit/:id", isLoggedIn, writeLimit, async (req, res) => {
   if (!validId(req.params.id)) return res.status(404).send("Post not found");
   const post = await store.getPost(req.params.id);
   if (!post) return res.status(404).send("Post not found");
@@ -209,7 +210,7 @@ app.post("/edit/:id", isLoggedIn, async (req, res) => {
 });
 
 // Delete post
-app.post("/delete/:id", isLoggedIn, async (req, res) => {
+app.post("/delete/:id", isLoggedIn, writeLimit, async (req, res) => {
   if (!validId(req.params.id)) return res.status(404).send("Post not found");
   const post = await store.getPost(req.params.id);
   if (!post) return res.status(404).send("Post not found");
@@ -310,7 +311,7 @@ app.get("/profile", isLoggedIn, async (req, res) => {
 });
 
 //toggle route
-app.post("/like/:postId", isLoggedIn, async (req, res) => {
+app.post("/like/:postId", isLoggedIn, writeLimit, async (req, res) => {
   if (!validId(req.params.postId)) return res.status(404).send("Post not found");
   const post = await store.getPost(req.params.postId);
   if (!post) return res.status(404).send("Post not found");
@@ -335,7 +336,7 @@ app.get("/my-posts", isLoggedIn, async (req, res) => {
 });
 
 //update routes
-app.post("/update-profile", isLoggedIn, async (req, res) => {
+app.post("/update-profile", isLoggedIn, writeLimit, async (req, res) => {
 
   const { displayName, username } = req.body;
   if (!cleanUsername(username) || !cleanText(displayName, 80)) return res.status(400).send("Invalid display name or username");
@@ -355,7 +356,7 @@ app.post("/update-profile", isLoggedIn, async (req, res) => {
 
 });
 
-app.post("/update-avatar", isLoggedIn, (req,res,next) => avatarEnabled ? next() : res.status(503).send("Avatar uploads are not configured"), upload.single("avatar"), async (req, res) => {
+app.post("/update-avatar", isLoggedIn, writeLimit, (req,res,next) => avatarEnabled ? next() : res.status(503).send("Avatar uploads are not configured"), upload.single("avatar"), async (req, res) => {
 
   if (!req.file) return res.redirect("/profile");
 
@@ -375,11 +376,15 @@ app.get("/profile/:username", isLoggedIn, async (req, res) => {
   res.render("profile", { user, posts });
 });
 
+app.use((_req, res) => res.status(404).send("Page not found"));
+
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   if (err.status === 503) return res.status(503).send("Demo capacity reached");
   if (err instanceof multer.MulterError) return res.status(400).send("Invalid upload or file too large");
   if (err.code === 11000) return res.status(409).send("Username already taken");
+  if (err.status === 413) return res.status(413).send("Request is too large");
+  if (err.status === 400) return res.status(400).send("Invalid request");
   console.error("Request failed:", err.name);
   res.status(500).send("Something went wrong. Please try again.");
 });

@@ -38,8 +38,13 @@ test("disposable hosted demo: authentication, ownership, posts, likes and profil
       return res;
     };
   }
+  assert.equal(entry.headers.get("x-content-type-options"),"nosniff");
+  assert.equal(entry.headers.get("x-frame-options"),"DENY");
+  assert.ok(entry.headers.get("x-request-id"));
+  assert.equal((await fetch(origin+"/does-not-exist")).status,404);
   const a=browser(), b=browser();
   assert.equal((await a("/register",{username:"alice",password:"Test1234!"})).status,302);
+  assert.equal((await a("/posts",{title:"",content:"A body"})).status,400);
   assert.equal((await a("/posts",{title:"A title",content:"A body"})).status,302);
   let html=await (await a("/")).text();
   assert.match(html,/A title/);
@@ -71,4 +76,9 @@ test("disposable hosted demo: authentication, ownership, posts, likes and profil
   assert.equal((await a("/profile")).headers.get("location"),"/login");
   assert.equal((await a("/login",{username:"alice",password:"Test1234!"})).status,302);
   assert.equal((await a("/profile")).status,200);
+  const attacker=browser();
+  let response;
+  for(let i=0;i<15;i++){response=await attacker("/login",{username:"unknown",password:"Test1234!"});if(response.status===429)break;}
+  assert.equal(response.status,429);
+  assert.ok(Number(response.headers.get("retry-after"))>0);
 });

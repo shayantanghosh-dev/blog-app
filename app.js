@@ -109,11 +109,13 @@ app.use((req, res, next) => {
   if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
     let origin;
     try { origin = new URL(req.get("origin") || req.get("referer") || "").origin; } catch {}
-    if (origin !== appOrigin) return res.status(403).send("Invalid request origin");
+    if (origin !== appOrigin && !(hostedDemo && req.path.startsWith("/api/portfolio/") && origin === "https://devblog-shayantan.vercel.app")) return res.status(403).send("Invalid request origin");
   }
   next();
 });
 app.use(express.urlencoded({extended: false, limit: "64kb"}));
+app.use("/api/portfolio", express.json({limit:"64kb"}));
+if (process.env.NODE_ENV === "test" && process.env.PORTFOLIO_TEST_FRONTEND === "1") app.use(express.static("frontend"));
 app.use(express.static("public"));
 
 app.use(session({
@@ -255,13 +257,14 @@ app.get("/login", (req, res) => {
 });
 
 // Handle login
-function startSession(req, res, userId) {
+function startSession(req, res, userId, json = false) {
   return new Promise((resolve, reject) => req.session.regenerate(error => {
     if (error) return reject(error);
     req.session.userId = userId.toString();
     req.session.save(err => {
       if (err) return reject(err);
-      res.redirect("/");
+      if (json) res.json({user: safePortfolioUser(store.getUser(userId))});
+      else res.redirect("/");
       resolve();
     });
   }));
@@ -376,6 +379,71 @@ app.get("/profile/:username", isLoggedIn, async (req, res) => {
   res.render("profile", { user, posts });
 });
 
+// JSON interface for the static portfolio frontend. Existing EJS routes remain available.
+const safePortfolioUser = user => user && ({id: String(user._id), username: user.username, displayName: user.displayName});
+const api = express.Router();
+api.use((_req,res,next) => hostedDemo ? next() : res.sendStatus(404));
+const authenticated = (req,res,next) => req.session.userId && res.locals.currentUser
+  ? next() : res.status(401).json({error:"Please sign in."});
+const bad = (res,status,error) => res.status(status).json({error});
+api.get("/session", (_req,res) => res.json({user:safePortfolioUser(res.locals.currentUser)}));
+api.post("/register", authLimit, async (req,res) => {
+  const {username,password} = req.body || {};
+  if (!cleanUsername(username) || !validPassword(password)) return bad(res,400,"Use a username of 3–32 letters, digits, underscores or hyphens and a password of 8–72 bytes.");
+  try {
+    const user = await store.createUser({username,password:await bcrypt.hash(password,12),displayName:username});
+    return startSession(req,res,user._id,true);
+  } catch (err) { if(err.code===11000) return bad(res,409,"Username unavailable."); throw err; }
+});
+api.post("/login", authLimit, async (req,res) => {
+  const {username,password} = req.body || {};
+  if(!cleanUsername(username)||!validPassword(password)) return bad(res,401,"Invalid credentials.");
+  const user=await store.findUser(username);
+  if(!user||user._id===store.sampleUserId||!await bcrypt.compare(password,user.password)) return bad(res,401,"Invalid credentials.");
+  return startSession(req,res,user._id,true);
+});
+api.post("/guest", authLimit, async (req,res) => {
+  const user=await store.createUser({username:"guest_"+randomBytes(8).toString("hex"),password:await bcrypt.hash(randomBytes(24).toString("hex"),12),displayName:"Guest writer"});
+  return startSession(req,res,user._id,true);
+});
+api.post("/logout", authenticated, (req,res,next) => req.session.destroy(err => {
+  if(err) return next(err); res.clearCookie("connect.sid"); res.json({ok:true});
+}));
+api.get("/feed", authenticated, (req,res) => {
+  const id=req.session.userId;
+  res.json({posts:store.listDemoFeed(id).map(p=>({id:p._id,title:p.title,content:p.content,createdAt:p.createdAt,author:safePortfolioUser(p.user),owned:p.user?._id===id,liked:p.likes.includes(id)}))});
+});
+const article = (req,res,next) => {
+  const post=validId(req.params.id) && store.getPost(req.params.id);
+  if(!post || (post.user!==req.session.userId && post.user!==store.sampleUserId)) return bad(res,404,"Article not found.");
+  req.article=post; next();
+};
+const owner = (req,res,next) => req.article.user===req.session.userId ? next() : bad(res,403,"You can only change your own articles.");
+const validArticle = (req,res,next) => {
+  const {title,content}=req.body||{};
+  if(!cleanText(title,160)||!cleanText(content,10000)) return bad(res,400,"Enter a title (maximum 160 characters) and article (maximum 10,000 characters).");
+  req.articleFields={title:title.trim(),content:content.trim()}; next();
+};
+api.post("/posts",authenticated,writeLimit,validArticle,(req,res)=>{
+  const post=store.createPost({...req.articleFields,user:req.session.userId}); res.status(201).json({id:post._id});
+});
+api.post("/posts/:id/edit",authenticated,writeLimit,article,owner,validArticle,(req,res)=>{
+  store.updatePost(req.params.id,req.articleFields); res.json({ok:true});
+});
+api.post("/posts/:id/delete",authenticated,writeLimit,article,owner,(req,res)=>{
+  store.deletePost(req.params.id); res.json({ok:true});
+});
+api.post("/posts/:id/like",authenticated,writeLimit,article,(req,res)=>{
+  store.toggleLike(req.params.id,req.session.userId); res.json({ok:true});
+});
+api.post("/profile",authenticated,writeLimit,(req,res)=>{
+  const {username,displayName}=req.body||{};
+  if(!cleanUsername(username)||!cleanText(displayName,80)) return bad(res,400,"Enter a valid username and display name.");
+  try {res.json({user:safePortfolioUser(store.updateUser(req.session.userId,{username,displayName:displayName.trim()}))});}
+  catch(err){if(err.code===11000) return bad(res,409,"Username unavailable."); throw err;}
+});
+app.use("/api/portfolio",api);
+
 app.use((_req, res) => res.status(404).send("Page not found"));
 
 app.use((err, req, res, next) => {
@@ -392,3 +460,4 @@ app.use((err, req, res, next) => {
 store.connect()
   .then(() => app.listen(port, "0.0.0.0", () => console.log(`Server running on port ${port}`)))
   .catch(() => { console.error("Could not initialize database"); process.exit(1); });
+

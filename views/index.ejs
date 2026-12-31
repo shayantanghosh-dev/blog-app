@@ -1,8 +1,10 @@
 <%- include("partials/header", { title: "DevBlog Feed" }) %>
 
 
+<section class="feed-intro"><div><p class="feed-eyebrow">THE DEVELOPER JOURNAL</p><h1>Journal</h1><p>Ideas, engineering notes and lessons from the codebase.</p></div><% if (currentUser) { %><a class="btn" href="/new">Write an article</a><% } %></section>
+<div class="feed-grid"><section class="feed-items" aria-label="Articles">
         <% if (posts.length===0) { %>
-            <p class="empty">No posts yet 🚀</p>
+            <p class="empty">No articles yet.</p>
             <% } %>
 
                 <% posts.forEach(post=> { %>
@@ -52,7 +54,7 @@
     <!-- ❤️ LIKE -->
     <form action="/like/<%= post._id %>" method="POST">
         <button type="submit" class="action-btn like">
-            ❤️ <%= post.likes.length %>
+            <%= post.likes.length %> <%= post.likes.length === 1 ? "like" : "likes" %>
         </button>
     </form>
 
@@ -60,13 +62,13 @@
 
         <!-- ✏️ EDIT -->
         <a href="/edit/<%= post._id %>" class="action-btn edit">
-            ✏️ Edit
+            Edit
         </a>
 
         <!-- 🗑️ DELETE -->
         <form action="/delete/<%= post._id %>" method="POST" style="display:inline;">
             <button type="submit" class="action-btn delete">
-                🗑️ Delete
+                Delete
             </button>
         </form>
 
@@ -80,4 +82,6 @@
 
 
 
+</section><aside class="feed-side"><h2>Your writing space</h2><p>Record what you built, why it matters, and what you learned.</p><% if (currentUser) { %><a href="/profile">Profile and articles</a><% } %><p><strong><%= posts.length %></strong> articles in this feed.</p></aside></div>
     <%- include("partials/footer") %>
+

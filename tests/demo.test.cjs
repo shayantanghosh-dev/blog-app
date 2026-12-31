@@ -53,9 +53,9 @@ test("disposable hosted demo: authentication, ownership, posts, likes and profil
   assert.equal((await a("/like/"+id,{})).status,302);
   html=await (await a("/")).text();
   assert.match(html,/Edited title/);
-  assert.match(html,/❤️ 1/);
+  assert.match(html,/1 like/);
   assert.equal((await a("/like/"+id,{})).status,302);
-  assert.match(await (await a("/")).text(),/❤️ 0/);
+  assert.match(await (await a("/")).text(),/0 likes/);
   assert.equal((await b("/register",{username:"bob",password:"Test1234!"})).status,302);
   assert.equal((await b("/edit/"+id,{title:"Not mine",content:"Denied"})).status,403);
   assert.equal((await b("/delete/"+id,{})).status,403);
@@ -82,3 +82,4 @@ test("disposable hosted demo: authentication, ownership, posts, likes and profil
   assert.equal(response.status,429);
   assert.ok(Number(response.headers.get("retry-after"))>0);
 });
+

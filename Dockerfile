@@ -4,6 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY app.js ./
 COPY storage ./storage
+COPY lib ./lib
 COPY views ./views
 COPY public ./public
 USER node
